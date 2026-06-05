@@ -5,9 +5,8 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
-  Platform,
   Pressable,
-  StatusBar,
+  RefreshControl,
   Text,
   TouchableOpacity,
   View,
@@ -27,8 +26,9 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   anchorRef: React.RefObject<View | null>;
-  initialData?: NotificationApiResponse; // ✅ prefetched from layout
+  initialData?: NotificationApiResponse;
   initialLoading?: boolean;
+  onRefresh?: () => void; // ✅ moved here, from anchorLayout state
 }
 
 export default function NotificationDropdown({
@@ -37,6 +37,7 @@ export default function NotificationDropdown({
   anchorRef,
   initialData,
   initialLoading,
+  onRefresh,
 }: Props) {
   const [anchorLayout, setAnchorLayout] = useState<{
     x: number;
@@ -50,6 +51,8 @@ export default function NotificationDropdown({
   const [hasMore, setHasMore] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
   const [fetchError, setFetchError] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
   const isFetchingMore = useRef(false);
   const hasLoadedInitial = useRef(false);
 
@@ -71,7 +74,7 @@ export default function NotificationDropdown({
     }
   }, [visible, initialData]);
 
-  // ── Fetch next pages ───────────────────────────────────────────────────────
+  // ── Fetch pages — defined before handleRefresh to avoid hoisting issue ─────
   const loadPage = useCallback(
     async (pageToLoad: number) => {
       if (isFetchingMore.current) return;
@@ -108,6 +111,16 @@ export default function NotificationDropdown({
     [fetchNotifications],
   );
 
+  // ✅ Pull-to-refresh — also updates unread count badge via onRefresh callback
+  const handleRefresh = useCallback(async () => {
+    isFetchingMore.current = false; // ✅ reset guard so loadPage isn't blocked
+    setIsRefreshing(true);
+    setPage(1);
+    await loadPage(1);
+    onRefresh?.();
+    setIsRefreshing(false);
+  }, [loadPage, onRefresh]);
+
   const handleLoadMore = () => {
     if (!hasMore || isFetching || isFetchingMore.current) return;
     const nextPage = page + 1;
@@ -120,9 +133,6 @@ export default function NotificationDropdown({
       setAnchorLayout({ x, y, width, height });
     });
   };
-
-  const statusBarHeight =
-    Platform.OS === "android" ? (StatusBar.currentHeight ?? 0) : 0;
 
   const top = anchorLayout ? anchorLayout.y + anchorLayout.height + 6 : 70;
 
@@ -153,6 +163,17 @@ export default function NotificationDropdown({
     }
     return null;
   };
+
+  // ── Shared RefreshControl ──────────────────────────────────────────────────
+  const refreshControl = (
+    <RefreshControl
+      refreshing={isRefreshing}
+      onRefresh={handleRefresh}
+      colors={["#15803d"]}
+      tintColor="#15803d"
+      progressViewOffset={10} // ✅ gives it a bit of room on Android
+    />
+  );
 
   // ── Body ───────────────────────────────────────────────────────────────────
   const renderBody = () => {
@@ -226,7 +247,6 @@ export default function NotificationDropdown({
     }
 
     return (
-      // ✅ FlatList scroll fix — no TouchableWithoutFeedback wrapping the list
       <FlatList
         data={notifications}
         keyExtractor={(item) => String(item.id)}
@@ -234,10 +254,14 @@ export default function NotificationDropdown({
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.3}
         ListFooterComponent={renderFooter}
-        style={{ maxHeight: 300 }} // ✅ constrain height
+        style={{ maxHeight: 300 }}
+        contentContainerStyle={{ flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
-        bounces={false}
-        nestedScrollEnabled // ✅ Android nested scroll
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        scrollEnabled
+        bounces={true} // ✅ required for pull-to-refresh on iOS
+        refreshControl={refreshControl} // ✅ added
       />
     );
   };
@@ -250,11 +274,7 @@ export default function NotificationDropdown({
       onRequestClose={onClose}
       onShow={measureAnchor}
     >
-      <View
-        style={{
-          flex: 1,
-        }}
-      >
+      <View style={{ flex: 1 }}>
         {/* Backdrop */}
         <Pressable
           style={{
@@ -297,146 +317,16 @@ export default function NotificationDropdown({
               justifyContent: "space-between",
             }}
           >
-            <Text
-              style={{
-                fontWeight: "700",
-                fontSize: 14,
-                color: "#111827",
-              }}
-            >
+            <Text style={{ fontWeight: "700", fontSize: 14, color: "#111827" }}>
               Notifications
             </Text>
-
             <TouchableOpacity onPress={onClose}>
               <Ionicons name="close" size={18} color="#9ca3af" />
             </TouchableOpacity>
           </View>
 
-          {/* Body */}
-          {initialLoading && notifications.length === 0 ? (
-            <NotificationSkeleton />
-          ) : isOffline ? (
-            <View
-              style={{
-                paddingVertical: 28,
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <Ionicons name="wifi-outline" size={28} color="#d1d5db" />
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: "#9ca3af",
-                }}
-              >
-                No internet connection
-              </Text>
-
-              <TouchableOpacity
-                onPress={() => loadPage(1)}
-                style={{
-                  marginTop: 4,
-                  paddingHorizontal: 16,
-                  paddingVertical: 7,
-                  backgroundColor: "#f0fdf4",
-                  borderRadius: 8,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: "#15803d",
-                    fontWeight: "600",
-                  }}
-                >
-                  Retry
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : fetchError ? (
-            <View
-              style={{
-                paddingVertical: 28,
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <Ionicons name="alert-circle-outline" size={28} color="#fca5a5" />
-
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: "#9ca3af",
-                }}
-              >
-                Something went wrong
-              </Text>
-
-              <TouchableOpacity
-                onPress={() => loadPage(page)}
-                style={{
-                  marginTop: 4,
-                  paddingHorizontal: 16,
-                  paddingVertical: 7,
-                  backgroundColor: "#fff1f2",
-                  borderRadius: 8,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: "#ef4444",
-                    fontWeight: "600",
-                  }}
-                >
-                  Retry
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : notifications.length === 0 ? (
-            <View
-              style={{
-                paddingVertical: 28,
-                alignItems: "center",
-                gap: 8,
-              }}
-            >
-              <Ionicons
-                name="notifications-off-outline"
-                size={28}
-                color="#d1d5db"
-              />
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: "#9ca3af",
-                }}
-              >
-                No notifications
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={notifications}
-              keyExtractor={(item) => String(item.id)}
-              renderItem={({ item }) => <NotificationItem item={item} />}
-              onEndReached={handleLoadMore}
-              onEndReachedThreshold={0.3}
-              ListFooterComponent={renderFooter}
-              style={{
-                height: 300,
-              }}
-              contentContainerStyle={{
-                flexGrow: 1,
-              }}
-              showsVerticalScrollIndicator={false}
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-              scrollEnabled
-              bounces={false}
-            />
-          )}
+          {/* ✅ Single unified body — no more duplicated inline JSX */}
+          {renderBody()}
 
           {/* Footer */}
           <TouchableOpacity
@@ -451,13 +341,7 @@ export default function NotificationDropdown({
               // router.push("/notifications");
             }}
           >
-            <Text
-              style={{
-                fontSize: 12,
-                color: "#15803d",
-                fontWeight: "600",
-              }}
-            >
+            <Text style={{ fontSize: 12, color: "#15803d", fontWeight: "600" }}>
               See all notifications
             </Text>
           </TouchableOpacity>

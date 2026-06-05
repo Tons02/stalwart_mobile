@@ -16,11 +16,14 @@ export default function TabsLayout() {
   const bellRef = useRef<View>(null);
 
   // ✅ Fetch on mount — no bell tap needed
-  const { data: initialData, isLoading: initialLoading } =
-    useGetNotificationQuery({
-      per_page: PER_PAGE,
-      page: 1,
-    });
+  const {
+    data: initialData,
+    isLoading: initialLoading,
+    refetch,
+  } = useGetNotificationQuery({
+    per_page: PER_PAGE,
+    page: 1,
+  });
 
   const unreadCount = initialData?.data?.total_unread ?? 0;
 
