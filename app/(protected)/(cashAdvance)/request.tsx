@@ -12,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -20,7 +19,10 @@ import {
 import { CashAdvanceCard } from "@/components/cashAdvance/CashAdvanceCard";
 import { CreateFormModal } from "@/components/cashAdvance/CreateFormModal";
 import { DetailModal } from "@/components/cashAdvance/DetailModal";
+import { EmptyState } from "@/components/cashAdvance/EmptyState";
+import { InlineSearchBar } from "@/components/cashAdvance/InlineSearchBar";
 import { SkeletonList } from "@/components/cashAdvance/SkeletonLoader";
+import { SummaryStrip } from "@/components/cashAdvance/SummaryStrip";
 import { UpdateFormModal } from "@/components/cashAdvance/UpdateFormModal";
 import { useCashAdvanceList } from "@/hooks/useCashAdvanceList";
 import {
@@ -80,54 +82,6 @@ const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "liquidated", label: "Liquidated" },
   { value: "rejected", label: "Rejected" },
 ];
-
-// ─── Empty state ──────────────────────────────────────────────────────────────
-
-function EmptyState({ tab }: { tab: string }) {
-  const messages: Record<string, { icon: string; title: string; sub: string }> =
-    {
-      pending: {
-        icon: "⏳",
-        title: "No pending requests",
-        sub: "All caught up! New approval requests appear here.",
-      },
-      requests: {
-        icon: "📋",
-        title: "No requests found",
-        sub: "Submitted cash advance requests will appear here.",
-      },
-      drafts: {
-        icon: "📝",
-        title: "No drafts saved",
-        sub: "Tap 'Save Draft' in the form to save for later.",
-      },
-    };
-  const m = messages[tab] ?? messages.requests;
-  return (
-    <View style={styles.emptyContainer}>
-      <Text style={styles.emptyIcon}>{m.icon}</Text>
-      <Text style={styles.emptyTitle}>{m.title}</Text>
-      <Text style={styles.emptySub}>{m.sub}</Text>
-    </View>
-  );
-}
-
-// ─── Summary strip ────────────────────────────────────────────────────────────
-
-function SummaryStrip({ total, count }: { total: number; count: number }) {
-  return (
-    <View style={styles.summaryStrip}>
-      <View style={styles.summaryCard}>
-        <Text style={styles.summaryLabel}>Showing</Text>
-        <Text style={styles.summaryValue}>{count} requests</Text>
-      </View>
-      <View style={[styles.summaryCard, styles.summaryCardRight]}>
-        <Text style={styles.summaryLabel}>Total Loaded</Text>
-        <Text style={styles.summaryValue}>{total} records</Text>
-      </View>
-    </View>
-  );
-}
 
 // ─── Tab bar ──────────────────────────────────────────────────────────────────
 
@@ -200,33 +154,6 @@ function TabBar({
           styles.tabIndicator,
           { width: tabWidth, transform: [{ translateX: indicatorAnim }] },
         ]}
-      />
-    </View>
-  );
-}
-
-// ─── Inline Search Bar ────────────────────────────────────────────────────────
-
-function InlineSearchBar({
-  search,
-  onSearchChange,
-  placeholder,
-}: {
-  search: string;
-  onSearchChange: (v: string) => void;
-  placeholder?: string;
-}) {
-  return (
-    <View style={styles.searchInputWrapper}>
-      <Text style={styles.searchIcon}>🔍</Text>
-      <TextInput
-        value={search}
-        onChangeText={onSearchChange}
-        placeholder={placeholder ?? "Search..."}
-        placeholderTextColor="#CBD5E1"
-        style={styles.searchInput}
-        returnKeyType="search"
-        clearButtonMode="while-editing"
       />
     </View>
   );
@@ -946,15 +873,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     overflow: "hidden",
   },
-  searchInputWrapper: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  searchIcon: { fontSize: 14 },
-  searchInput: { flex: 1, fontSize: 14, color: "#0F172A", padding: 0 },
+
   filterChipsRow: {
     paddingHorizontal: 12,
     paddingBottom: 10,
@@ -975,24 +894,6 @@ const styles = StyleSheet.create({
 
   listContent: { padding: 16, paddingBottom: 40 },
 
-  summaryStrip: { flexDirection: "row", gap: 10, marginBottom: 14 },
-  summaryCard: {
-    flex: 1,
-    backgroundColor: "#EFF6FF",
-    borderRadius: 10,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-  },
-  summaryCardRight: { backgroundColor: "#F0FDF4", borderColor: "#BBF7D0" },
-  summaryLabel: {
-    fontSize: 10,
-    fontWeight: "600",
-    color: "#64748B",
-    marginBottom: 2,
-  },
-  summaryValue: { fontSize: 14, fontWeight: "800", color: "#1E293B" },
-
   loadMoreIndicator: {
     flexDirection: "row",
     alignItems: "center",
@@ -1007,26 +908,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#CBD5E1",
     fontWeight: "600",
-  },
-
-  emptyContainer: {
-    alignItems: "center",
-    paddingVertical: 72,
-    paddingHorizontal: 40,
-    gap: 8,
-  },
-  emptyIcon: { fontSize: 52, marginBottom: 8 },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: "#1E293B",
-    textAlign: "center",
-  },
-  emptySub: {
-    fontSize: 14,
-    color: "#94A3B8",
-    textAlign: "center",
-    lineHeight: 21,
   },
 
   // Drafts tab
