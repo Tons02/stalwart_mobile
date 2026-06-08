@@ -1,3 +1,4 @@
+import { useGetNotificationQuery } from "@/redux/slices/notification";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router } from "expo-router";
@@ -17,11 +18,17 @@ import { useAuth } from "../context/AuthContext";
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const DRAWER_WIDTH = SCREEN_WIDTH * 0.82;
 
+// ─── Badge key type — maps menu items to notification counts ─────────────────
+type BadgeKey =
+  | "requestForApproval" // cash_advance_all_request_count
+  | "forApproval"; // cash_advance_for_approval_coun
+
 type MenuItem = {
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
   section: string;
   route?: string;
+  badgeKey?: BadgeKey; // ← new optional field
 };
 
 const MENU_ITEMS: MenuItem[] = [
@@ -37,12 +44,14 @@ const MENU_ITEMS: MenuItem[] = [
     icon: "cash-outline",
     section: "Cash Advance",
     route: "/(cashAdvance)",
+    badgeKey: "requestForApproval", // total requests made by this user
   },
   {
     label: "Cash Advance Approver",
     icon: "checkmark-circle-outline",
     section: "Cash Advance",
-    route: "/(cash_advance)",
+    route: "/(cashAdvance)/approver",
+    badgeKey: "forApproval", // items waiting for this user to approve
   },
   // Approver
   { label: "Approve Request", icon: "thumbs-up-outline", section: "Approver" },
@@ -97,6 +106,15 @@ export default function AppDrawer({ visible, onClose }: Props) {
     };
     loadUser();
   }, []);
+
+  // ── Notification counts ───────────────────────────────────────────────────
+  const { data: notifData } = useGetNotificationQuery({ per_page: 1, page: 1 });
+
+  const badgeCounts: Record<BadgeKey, number> = {
+    requestForApproval:
+      (notifData?.data as any)?.cash_advance_request_for_approval_count ?? 0,
+    forApproval: (notifData?.data as any)?.cash_advance_for_approval_count ?? 0,
+  };
 
   useEffect(() => {
     if (visible) {
@@ -257,7 +275,6 @@ export default function AppDrawer({ visible, onClose }: Props) {
               {user ? `${user.prefix_id}-${user.id_no}` : ""}
             </Text>
           </View>
-
           <TouchableOpacity onPress={handleClose} style={styles.closeBtn}>
             <Ionicons name="close" size={20} color="#6B7280" />
           </TouchableOpacity>
@@ -295,6 +312,10 @@ export default function AppDrawer({ visible, onClose }: Props) {
               <Text style={styles.sectionLabel}>{section}</Text>
               {items.map((item) => {
                 const anim = itemAnims[itemIndex++];
+                const badgeCount = item.badgeKey
+                  ? badgeCounts[item.badgeKey]
+                  : 0;
+
                 return (
                   <Animated.View
                     key={item.label}
@@ -315,7 +336,6 @@ export default function AppDrawer({ visible, onClose }: Props) {
                       activeOpacity={0.7}
                       onPress={() => {
                         handleClose();
-
                         if (item.route) {
                           setTimeout(() => {
                             router.push(item.route as any);
@@ -326,12 +346,23 @@ export default function AppDrawer({ visible, onClose }: Props) {
                       <View style={styles.menuIconWrap}>
                         <Ionicons name={item.icon} size={18} color="#15803d" />
                       </View>
+
                       <Text style={styles.menuLabel}>{item.label}</Text>
-                      <Ionicons
-                        name="chevron-forward"
-                        size={14}
-                        color="#D1D5DB"
-                      />
+
+                      {/* ── Badge (only shown when count > 0) ───────── */}
+                      {badgeCount > 0 ? (
+                        <View style={styles.menuBadge}>
+                          <Text style={styles.menuBadgeText}>
+                            {badgeCount > 99 ? "99+" : badgeCount}
+                          </Text>
+                        </View>
+                      ) : (
+                        <Ionicons
+                          name="chevron-forward"
+                          size={14}
+                          color="#D1D5DB"
+                        />
+                      )}
                     </TouchableOpacity>
                   </Animated.View>
                 );
@@ -355,6 +386,7 @@ export default function AppDrawer({ visible, onClose }: Props) {
           </TouchableOpacity>
         </View>
       </Animated.View>
+
       {/* Logout Confirmation Modal */}
       <Modal
         visible={confirmVisible}
@@ -484,6 +516,33 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontWeight: "500",
   },
+
+  // Bell with unread badge in header
+  bellWrapper: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  bellBadge: {
+    position: "absolute",
+    top: -2,
+    right: -4,
+    backgroundColor: "#ef4444",
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bellBadgeText: {
+    fontSize: 9,
+    color: "#fff",
+    fontWeight: "700",
+  },
+
   closeBtn: {
     width: 32,
     height: 32,
@@ -562,6 +621,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#1F2937",
     fontWeight: "500",
+  },
+
+  // Menu item badge (replaces chevron when count > 0)
+  menuBadge: {
+    backgroundColor: "#15803d",
+    borderRadius: 10,
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#fff",
   },
 
   // Footer

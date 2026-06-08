@@ -1,3 +1,4 @@
+import { useGetNotificationQuery } from "@/redux/slices/notification";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -39,7 +40,7 @@ import Toast from "react-native-toast-message";
 
 const { width } = Dimensions.get("window");
 
-// ─── Tab definitions ──────────────────────────────────────────────────────────
+// ─── Tab definitions (reordered: Pending → My Requests → Drafts) ─────────────
 
 const TABS: {
   key: string;
@@ -50,19 +51,19 @@ const TABS: {
   hasFilter: boolean;
 }[] = [
   {
-    key: "requests",
-    label: "My Requests",
-    icon: "📋",
-    hasSearch: true,
-    hasFilter: true,
-  },
-  {
     key: "pending",
     label: "Pending",
     icon: "⏳",
     statusFilter: "for_approval",
     hasSearch: true,
     hasFilter: false,
+  },
+  {
+    key: "requests",
+    label: "My Requests",
+    icon: "📋",
+    hasSearch: true,
+    hasFilter: true,
   },
   {
     key: "drafts",
@@ -89,13 +90,21 @@ function TabBar({
   activeTab,
   onTabPress,
   counts,
+  countsLoading,
 }: {
   activeTab: string;
   onTabPress: (key: string, idx: number) => void;
   counts: Record<string, number>;
+  countsLoading: boolean;
 }) {
   const indicatorAnim = useRef(new Animated.Value(0)).current;
   const tabWidth = width / TABS.length;
+
+  // Initialize indicator to the active tab position on mount
+  useEffect(() => {
+    const activeIdx = TABS.findIndex((t) => t.key === activeTab);
+    indicatorAnim.setValue(activeIdx * tabWidth);
+  }, []);
 
   const handlePress = (key: string, idx: number) => {
     Animated.spring(indicatorAnim, {
@@ -128,7 +137,11 @@ function TabBar({
               >
                 {tab.label}
               </Text>
-              {count > 0 && (
+
+              {/* Show skeleton pill while loading, real badge once loaded */}
+              {countsLoading ? (
+                <View style={styles.tabCountSkeleton} />
+              ) : count > 0 ? (
                 <View
                   style={[
                     styles.tabCountBadge,
@@ -141,10 +154,10 @@ function TabBar({
                       isActive && styles.tabCountTextActive,
                     ]}
                   >
-                    {count}
+                    {count > 99 ? "99+" : count}
                   </Text>
                 </View>
-              )}
+              ) : null}
             </TouchableOpacity>
           );
         })}
@@ -307,8 +320,10 @@ function DraftsList({
     : ((data?.data as any)?.data ?? []);
 
   useEffect(() => {
-    onTabCount("drafts", drafts.length);
-  }, [drafts.length]);
+    // Use total from API if available, fallback to array length
+    const total = (data?.data as any)?.total ?? drafts.length;
+    onTabCount("drafts", total);
+  }, [data]);
 
   const handleDelete = (item: CashAdvanceData) => {
     setSelectedDraft(item);
@@ -478,7 +493,7 @@ function TabList({
 
   const {
     items,
-    total,
+    total, // ← total from API (all pages, not just loaded items)
     hasMore,
     isLoading,
     isFetchingMore,
@@ -490,9 +505,12 @@ function TabList({
     tabKey,
   });
 
+  // ✅ Use `total` from API so badge shows correct count even before all pages load
   useEffect(() => {
-    onTabCount(tabKey, items.length);
-  }, [items.length]);
+    if (total !== undefined) {
+      onTabCount(tabKey, total);
+    }
+  }, [total]);
 
   const handleScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -586,12 +604,105 @@ function TabList({
   );
 }
 
+// ─── Hidden preloader — mounts all non-active tabs invisibly ─────────────────
+// This ensures counts are fetched for every tab immediately on screen load,
+// not just when the user taps the tab.
+
+function HiddenTabPreloader({
+  activeTab,
+  onTabCount,
+}: {
+  activeTab: string;
+  onTabCount: (key: string, count: number) => void;
+}) {
+  return (
+    <>
+      {TABS.filter((t) => t.key !== activeTab && t.key !== "drafts").map(
+        (tab) => (
+          <View key={tab.key} style={{ display: "none" }}>
+            <TabListPreloader tabKey={tab.key} onTabCount={onTabCount} />
+          </View>
+        ),
+      )}
+      {/* Drafts preloader */}
+      {activeTab !== "drafts" && (
+        <View style={{ display: "none" }}>
+          <DraftsPreloader onTabCount={onTabCount} />
+        </View>
+      )}
+    </>
+  );
+}
+
+function TabListPreloader({
+  tabKey,
+  onTabCount,
+}: {
+  tabKey: string;
+  onTabCount: (key: string, count: number) => void;
+}) {
+  const tabDef = TABS.find((t) => t.key === tabKey)!;
+  const effectiveStatus = tabDef.statusFilter ?? "all";
+
+  const { total } = useCashAdvanceList({
+    search: "",
+    cash_advance_status: effectiveStatus,
+    tabKey,
+  });
+
+  useEffect(() => {
+    if (total !== undefined) {
+      onTabCount(tabKey, total);
+    }
+  }, [total]);
+
+  return null;
+}
+
+function DraftsPreloader({
+  onTabCount,
+}: {
+  onTabCount: (key: string, count: number) => void;
+}) {
+  const { data } = useGetCashAdvanceDraftQuery();
+
+  useEffect(() => {
+    if (!data) return;
+    const drafts: CashAdvanceData[] = Array.isArray(data?.data)
+      ? (data!.data as any)
+      : ((data?.data as any)?.data ?? []);
+    const total = (data?.data as any)?.total ?? drafts.length;
+    onTabCount("drafts", total);
+  }, [data]);
+
+  return null;
+}
+
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function Request() {
   const [user, setUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState("requests");
+  // ✅ Start on "pending" (first tab in new order)
+  const [activeTab, setActiveTab] = useState("pending");
   const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
+
+  // ── Notification API — seeds tab counts before any tab is visited ──────
+  const { data: notifData, isLoading: notifLoading } = useGetNotificationQuery({
+    per_page: 1,
+    page: 1,
+  });
+
+  // Seed counts immediately from notification API on first load
+  useEffect(() => {
+    if (!notifData?.data) return;
+    const d = notifData.data as any;
+    setTabCounts((prev) => ({
+      // Only seed if we don't have a more accurate count from the actual list yet
+      requests: prev.requests ?? d.cash_advance_all_request_count ?? 0,
+      pending: prev.pending ?? d.cash_advance_request_for_approval_count ?? 0,
+      drafts: prev.drafts ?? d.cash_advance_draft_count ?? 0,
+    }));
+  }, [notifData]);
 
   // ── Detail modal ────────────────────────────────────────────────
   const [detailVisible, setDetailVisible] = useState(false);
@@ -628,6 +739,8 @@ export default function Request() {
     setActiveTab(key);
   }, []);
 
+  // ✅ handleTabCount now only updates if the new value is more accurate
+  // (actual total from list API always wins over the notif API seed)
   const handleTabCount = useCallback((key: string, count: number) => {
     setTabCounts((prev) =>
       prev[key] === count ? prev : { ...prev, [key]: count },
@@ -651,14 +764,9 @@ export default function Request() {
   };
 
   // ── Update modal helpers ─────────────────────────────────────────
-  /**
-   * Called from DetailModal's "Edit" button.
-   * Only opens if the item is still editable (for_approval).
-   */
   const openUpdateModal = useCallback((item: CashAdvanceData) => {
     if (item.status !== "for_approval") return;
-    setDetailVisible(false); // close detail first to avoid modal stacking
-    // Small delay so DetailModal's close animation finishes cleanly
+    setDetailVisible(false);
     setTimeout(() => {
       setUpdatingItem(item);
       setUpdateVisible(true);
@@ -673,7 +781,6 @@ export default function Request() {
   const handleUpdateModalSuccess = () => {
     setUpdateVisible(false);
     setUpdatingItem(null);
-    // Refetch the detail view data so it reflects changes if re-opened
     if (updatingItem) fetchSingle(updatingItem.id);
   };
 
@@ -711,7 +818,11 @@ export default function Request() {
           activeTab={activeTab}
           onTabPress={handleTabPress}
           counts={tabCounts}
+          countsLoading={notifLoading}
         />
+
+        {/* ── Hidden preloaders — fetch all tab counts in background ── */}
+        <HiddenTabPreloader activeTab={activeTab} onTabCount={handleTabCount} />
 
         {/* ── Content ─────────────────────────────────────────────── */}
         <View style={{ flex: 1 }}>
@@ -732,23 +843,12 @@ export default function Request() {
         </View>
 
         {/* ── Detail Modal ─────────────────────────────────────────── */}
-        {/*
-          NOTE: Pass onEdit to DetailModal so it can expose an "Edit" button
-          when item.status === "for_approval". Inside DetailModal, add:
-
-            {item?.status === "for_approval" && onEdit && (
-              <TouchableOpacity onPress={() => onEdit(item)} style={styles.editBtn}>
-                <Text style={styles.editBtnText}>✏️ Edit Request</Text>
-              </TouchableOpacity>
-            )}
-        */}
         <DetailModal
           visible={detailVisible}
           item={singleData?.data ?? null}
           isLoading={isSingleLoading}
           onClose={() => setDetailVisible(false)}
           onCancelled={() => setDetailVisible(false)}
-          // Pass this prop to DetailModal (add onEdit?: (item) => void to its props)
           onEdit={openUpdateModal}
         />
 
@@ -852,6 +952,16 @@ const styles = StyleSheet.create({
   tabIconActive: { opacity: 1 },
   tabLabel: { fontSize: 12, fontWeight: "700", color: "#94A3B8" },
   tabLabelActive: { color: "#1E3A5F" },
+
+  // Skeleton pill shown while notification API loads
+  tabCountSkeleton: {
+    width: 24,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: "#E2E8F0",
+    opacity: 0.6,
+  },
+
   tabCountBadge: {
     backgroundColor: "#E2E8F0",
     borderRadius: 10,

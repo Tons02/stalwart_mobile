@@ -40,8 +40,6 @@ export function useCashAdvanceList({
     { refetchOnMountOrArgChange: false },
   );
 
-  console.log("cash advance data", cash_advance_status);
-
   const items: CashAdvanceData[] = data?.data?.data ?? [];
   const total = data?.data?.total ?? 0;
   const hasMore = items.length < total;
