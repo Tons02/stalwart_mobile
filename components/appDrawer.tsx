@@ -72,6 +72,7 @@ const MENU_ITEMS: MenuItem[] = [
     label: "Request Reimbursement",
     icon: "receipt-outline",
     section: "Reimbursement",
+    route: "/(reimbursement)/approver",
   },
   {
     label: "Reimbursement Approver",

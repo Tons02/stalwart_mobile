@@ -11,7 +11,10 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useLazyGetNotificationQuery } from "../../redux/slices/notification";
+import {
+  useLazyGetNotificationQuery,
+  useReadAllNotificationMutation,
+} from "../../redux/slices/notification";
 import {
   NotificationApiResponse,
   SystemNotification,
@@ -28,7 +31,7 @@ interface Props {
   anchorRef: React.RefObject<View | null>;
   initialData?: NotificationApiResponse;
   initialLoading?: boolean;
-  onRefresh?: () => void; // ✅ moved here, from anchorLayout state
+  onRefresh?: () => void;
 }
 
 export default function NotificationDropdown({
@@ -57,8 +60,10 @@ export default function NotificationDropdown({
   const hasLoadedInitial = useRef(false);
 
   const [fetchNotifications, { isFetching }] = useLazyGetNotificationQuery();
+  const [readAll, { isLoading: isReadingAll }] =
+    useReadAllNotificationMutation();
 
-  // ✅ Populate from prefetched data immediately — no API call on bell tap
+  // Populate from prefetched data immediately
   useEffect(() => {
     if (visible && initialData && !hasLoadedInitial.current) {
       const items = initialData.data.data;
@@ -68,13 +73,11 @@ export default function NotificationDropdown({
       setPage(1);
       hasLoadedInitial.current = true;
     }
-
     if (!visible) {
       hasLoadedInitial.current = false;
     }
   }, [visible, initialData]);
 
-  // ── Fetch pages — defined before handleRefresh to avoid hoisting issue ─────
   const loadPage = useCallback(
     async (pageToLoad: number) => {
       if (isFetchingMore.current) return;
@@ -111,9 +114,8 @@ export default function NotificationDropdown({
     [fetchNotifications],
   );
 
-  // ✅ Pull-to-refresh — also updates unread count badge via onRefresh callback
   const handleRefresh = useCallback(async () => {
-    isFetchingMore.current = false; // ✅ reset guard so loadPage isn't blocked
+    isFetchingMore.current = false;
     setIsRefreshing(true);
     setPage(1);
     await loadPage(1);
@@ -127,6 +129,20 @@ export default function NotificationDropdown({
     setPage(nextPage);
     loadPage(nextPage);
   };
+
+  // ── Read All ───────────────────────────────────────────────────────────────
+  const handleReadAll = async () => {
+    try {
+      await readAll(undefined).unwrap();
+      // Optimistically mark all as read in local state
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      onRefresh?.(); // refresh unread badge in parent
+    } catch (error) {
+      console.error("Failed to mark all as read:", error);
+    }
+  };
+
+  const hasUnread = notifications.some((n) => !n.is_read);
 
   const measureAnchor = () => {
     anchorRef.current?.measureInWindow((x, y, width, height) => {
@@ -164,14 +180,13 @@ export default function NotificationDropdown({
     return null;
   };
 
-  // ── Shared RefreshControl ──────────────────────────────────────────────────
   const refreshControl = (
     <RefreshControl
       refreshing={isRefreshing}
       onRefresh={handleRefresh}
       colors={["#15803d"]}
       tintColor="#15803d"
-      progressViewOffset={10} // ✅ gives it a bit of room on Android
+      progressViewOffset={10}
     />
   );
 
@@ -250,7 +265,9 @@ export default function NotificationDropdown({
       <FlatList
         data={notifications}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => <NotificationItem item={item} />}
+        renderItem={({ item }) => (
+          <NotificationItem item={item} onClose={onClose} />
+        )}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.3}
         ListFooterComponent={renderFooter}
@@ -260,8 +277,8 @@ export default function NotificationDropdown({
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
         scrollEnabled
-        bounces={true} // ✅ required for pull-to-refresh on iOS
-        refreshControl={refreshControl} // ✅ added
+        bounces={true}
+        refreshControl={refreshControl}
       />
     );
   };
@@ -320,15 +337,55 @@ export default function NotificationDropdown({
             <Text style={{ fontWeight: "700", fontSize: 14, color: "#111827" }}>
               Notifications
             </Text>
-            <TouchableOpacity onPress={onClose}>
-              <Ionicons name="close" size={18} color="#9ca3af" />
-            </TouchableOpacity>
+
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              {/* Mark all as read button — only shown when there are unread */}
+              {hasUnread && (
+                <TouchableOpacity
+                  onPress={handleReadAll}
+                  disabled={isReadingAll}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 3,
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
+                    backgroundColor: "#f0fdf4",
+                    borderRadius: 6,
+                  }}
+                >
+                  {isReadingAll ? (
+                    <ActivityIndicator size={10} color="#15803d" />
+                  ) : (
+                    <Ionicons
+                      name="checkmark-done-outline"
+                      size={13}
+                      color="#15803d"
+                    />
+                  )}
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      color: "#15803d",
+                      fontWeight: "600",
+                    }}
+                  >
+                    Read all
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity onPress={onClose}>
+                <Ionicons name="close" size={18} color="#9ca3af" />
+              </TouchableOpacity>
+            </View>
           </View>
 
-          {/* ✅ Single unified body — no more duplicated inline JSX */}
           {renderBody()}
 
-          {/* Footer */}
+          {/* See all footer — always visible */}
           <TouchableOpacity
             style={{
               paddingVertical: 11,

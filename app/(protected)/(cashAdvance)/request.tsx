@@ -36,6 +36,7 @@ import {
   formatCurrency,
   formatDate,
 } from "@/types/cashadvance";
+import { useLocalSearchParams } from "expo-router";
 import Toast from "react-native-toast-message";
 
 const { width } = Dimensions.get("window");
@@ -783,6 +784,16 @@ export default function Request() {
     setUpdatingItem(null);
     if (updatingItem) fetchSingle(updatingItem.id);
   };
+
+  //notifications
+  const { id: notifId } = useLocalSearchParams<{ id?: string }>();
+
+  // Add this useEffect after your existing useEffects:
+  useEffect(() => {
+    if (!notifId) return;
+    setDetailVisible(true);
+    fetchSingle(Number(notifId));
+  }, [notifId]);
 
   if (!user) {
     return (

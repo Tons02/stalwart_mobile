@@ -1,7 +1,13 @@
 // app/(protected)/(cash_advance)/approver.tsx
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -30,6 +36,7 @@ import {
 import { ApproverCashAdvanceItem } from "@/types/cashAdvanceApprover";
 
 // ── Separated modal components ────────────────────────────────────────────────
+import { useLocalSearchParams } from "expo-router";
 import {
   ApprovalChain,
   ApproveModal,
@@ -1541,7 +1548,7 @@ export default function ApproverScreen() {
     try {
       await approveRequest(actingItem.ca_approvers_histories_id).unwrap();
       setApproveModalVisible(false);
-      setDetailVisible(true);
+      setDetailVisible(false);
       setActingItem(null);
       Toast.show({
         type: "success",
@@ -1550,12 +1557,15 @@ export default function ApproverScreen() {
         text2: `CA-${actingItem.id} has been approved.`,
       });
     } catch (err: any) {
+      setApproveModalVisible(false);
+      setDetailVisible(false);
       Toast.show({
         type: "error",
         position: "bottom",
         text1: "Failed",
-        text2: err?.data?.message ?? "Could not approve request.",
+        text2: err?.data?.errors?.[0]?.detail ?? "Could not approve request.",
       });
+      console.log("errossssr", JSON.stringify(err?.data?.errors?.[0]?.detail));
     } finally {
       setActingId(null);
     }
@@ -1585,16 +1595,51 @@ export default function ApproverScreen() {
         text2: `CA-${actingItem.id} has been rejected.`,
       });
     } catch (err: any) {
+      setRejectModalVisible(false);
+      setDetailVisible(false);
       Toast.show({
         type: "error",
         position: "bottom",
         text1: "Failed",
-        text2: err?.data?.message ?? "Could not reject request.",
+        text2: err?.data?.errors?.[0]?.detail ?? "Could not approve request.",
       });
     } finally {
       setActingId(null);
     }
   };
+
+  //notification
+  const { id: notifId } = useLocalSearchParams<{ id?: string }>();
+
+  // Add this useEffect after your existing useEffects:
+  useEffect(() => {
+    if (!notifId) return;
+    setDetailVisible(true);
+    fetchSingle(Number(notifId));
+  }, [notifId]);
+
+  const currentItem = singleData?.data ?? null;
+
+  const showActions = useMemo(() => {
+    if (!currentItem || !user) return false;
+    if (currentItem.status !== "for_approval") return false;
+
+    const myApprover = currentItem.set_of_approvers?.find(
+      (a) => a.user_id === user.id,
+    );
+    if (!myApprover) return false;
+    if (myApprover.approved_at || myApprover.rejected_at) return false;
+
+    const myLayer = myApprover.layer;
+    if (myLayer > 1) {
+      const prevLayer = currentItem.set_of_approvers?.find(
+        (a) => a.layer === myLayer - 1,
+      );
+      if (!prevLayer?.approved_at) return false;
+    }
+
+    return true;
+  }, [currentItem, user]);
 
   if (!user) {
     return (
@@ -1658,7 +1703,7 @@ export default function ApproverScreen() {
         onClose={() => setDetailVisible(false)}
         onApprove={handleApprove}
         onReject={handleReject}
-        showActions={activeTab === "pending"}
+        showActions={!singleLoading && showActions}
       />
 
       {/* Approve confirm — separated component */}

@@ -1,11 +1,6 @@
-/**
- * components/cashAdvance/CreateFormModal.tsx
- *
- * Refactored with:
- *  • React Hook Form (useForm, useFieldArray, Controller)
- *  • Yup validation via @hookform/resolvers/yup
- *  • Submit-from-draft: createCashAdvance → deleteCashAdvanceDraft
- */
+// components/cashAdvance/CreateFormModal.tsx
+// Changes: schemaRef pattern for dual-schema validation, trigger() in handleSaveDraft,
+//          handleApiFormErrors on draft API errors
 
 import {
   useCreateCashAdvanceDraftMutation,
@@ -15,13 +10,14 @@ import {
   useUpdateCashAdvanceDraftMutation,
 } from "@/redux/slices/cashAdvance";
 import { CreateCashAdvancePayload } from "@/types/cashadvance";
+import { handleApiFormErrors } from "@/utils/mapApiErrors";
 import {
   CashAdvanceFormValues,
   cashAdvanceDraftSchema,
   cashAdvanceSchema,
 } from "@/validations/cashAdvance";
 import { yupResolver } from "@hookform/resolvers/yup";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm } from "react-hook-form";
 import {
   ActivityIndicator,
@@ -48,7 +44,6 @@ interface CreateFormModalProps {
   visible: boolean;
   onClose: () => void;
   onCreated?: () => void;
-  /** Pass when editing / submitting from an existing draft */
   draftId?: number;
   initialValues?: {
     date_of_actual_use: string;
@@ -154,7 +149,6 @@ function DatePickerField({
 }) {
   const [open, setOpen] = useState(false);
   const today = new Date();
-  // Normalize "today" to midnight so we can compare by date only
   const todayMidnight = new Date(
     today.getFullYear(),
     today.getMonth(),
@@ -176,18 +170,20 @@ function DatePickerField({
       ? parsed.getDate()
       : null;
 
-  const isPastDay = (day: number) => {
-    const cellDate = new Date(viewYear, viewMonth, day);
-    return cellDate < todayMidnight; // strictly before today → disabled
-  };
+  const isPastDay = (day: number) =>
+    new Date(viewYear, viewMonth, day) < todayMidnight;
 
   const prevMonth = () => {
     if (viewMonth === 0) {
       setViewMonth(11);
       setViewYear((y) => y - 1);
-    } else {
-      setViewMonth((m) => m - 1);
-    }
+    } else setViewMonth((m) => m - 1);
+  };
+  const nextMonth = () => {
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear((y) => y + 1);
+    } else setViewMonth((m) => m + 1);
   };
 
   const cells: (number | null)[] = (() => {
@@ -196,17 +192,8 @@ function DatePickerField({
     return result;
   })();
 
-  const nextMonth = () => {
-    if (viewMonth === 11) {
-      setViewMonth(0);
-      setViewYear((y) => y + 1);
-    } else {
-      setViewMonth((m) => m + 1);
-    }
-  };
-
   const selectDate = (day: number) => {
-    if (isPastDay(day)) return; // guard (shouldn't be needed, but safe)
+    if (isPastDay(day)) return;
     const mm = String(viewMonth + 1).padStart(2, "0");
     const dd = String(day).padStart(2, "0");
     onChange(`${viewYear}-${mm}-${dd}`);
@@ -601,17 +588,21 @@ export function CreateFormModal({
   const isDraftBusy = isSavingDraft || isUpdatingDraft;
   const [showConfirm, setShowConfirm] = useState(false);
 
-  // ─── React Hook Form ────────────────────────────────────────────
+  // ─── Ref holds the active schema so the resolver is always current ──
+  const schemaRef = useRef(cashAdvanceSchema);
+
   const {
     control,
     handleSubmit,
     reset,
     watch,
+    setError,
+    trigger, // ← used by handleSaveDraft
     formState: { errors },
   } = useForm<CashAdvanceFormValues>({
-    // We cast resolver — on submit we validate against full schema,
-    // on draft we manually validate against draft schema (see handleSaveDraft).
-    resolver: yupResolver(cashAdvanceSchema) as any,
+    // Resolver delegates to whichever schema is in schemaRef at call-time
+    resolver: (values, ctx, opts) =>
+      (yupResolver(schemaRef.current) as any)(values, ctx, opts),
     defaultValues: {
       date_of_actual_use: initialValues?.date_of_actual_use ?? "",
       specific_purpose: initialValues?.specific_purpose ?? "",
@@ -688,25 +679,26 @@ export function CreateFormModal({
     })),
   });
 
-  // ─── Save / update draft (uses draft schema manually) ───────────
+  // ─── Save / update draft ────────────────────────────────────────
+  // Uses draft schema via schemaRef so RHF errors populate on the form fields
   const handleSaveDraft = async () => {
-    const values = watch(); // get current raw values
-    try {
-      await cashAdvanceDraftSchema.validate(values, { abortEarly: false });
-    } catch (validationError: any) {
-      const firstMessage =
-        validationError?.inner?.[0]?.message ??
-        validationError?.message ??
-        "Validation failed";
+    // 1. Swap in the looser draft schema
+    schemaRef.current = cashAdvanceDraftSchema;
+    const isValid = await trigger(); // runs resolver → sets errors in RHF state
+    // 2. Always restore the full schema so Review still validates strictly
+    schemaRef.current = cashAdvanceSchema;
+
+    if (!isValid) {
       Toast.show({
         position: "bottom",
         type: "error",
         text1: "Draft save failed",
-        text2: firstMessage,
+        text2: "Please fix the highlighted fields.",
       });
       return;
     }
 
+    const values = watch();
     const payload = buildPayload(values as CashAdvanceFormValues);
 
     try {
@@ -726,37 +718,36 @@ export function CreateFormModal({
           text2: "You can submit it later.",
         });
       }
-
       onClose();
     } catch (err: any) {
+      // Map API field errors back into RHF so inline messages appear
+      const message = handleApiFormErrors(err, setError);
       Toast.show({
         position: "bottom",
         type: "error",
         text1: "Draft save failed",
-        text2: err?.data?.message ?? "Failed to save draft.",
+        text2: message ?? err?.data?.message ?? "Failed to save draft.",
       });
     }
   };
 
-  // ─── Step 1: validate (full schema) → show confirmation ────────
+  // ─── Step 1: validate full schema → show confirmation ──────────
   const handleReview = handleSubmit(() => {
     setShowConfirm(true);
   });
 
-  // ─── Step 2: confirmed → submit
-  //     If editing a draft, delete the draft after successful submit ──
+  // ─── Step 2: confirmed → submit → optionally delete draft ──────
   const handleSubmitConfirmed = async () => {
     const values = watch();
     const payload = buildPayload(values as CashAdvanceFormValues);
     try {
       await createCA(payload).unwrap();
 
-      // If this was a draft, delete it now that it's submitted
       if (isEditingDraft && draftId) {
         try {
           await deleteDraft(draftId).unwrap();
         } catch {
-          // Non-fatal: draft cleanup failed but CA was created
+          /* non-fatal */
         }
       }
 
@@ -768,18 +759,23 @@ export function CreateFormModal({
           ? "Draft submitted successfully! The draft has been removed."
           : "Cash advance request submitted!",
       });
-
       onCreated?.();
       onClose();
     } catch (err: any) {
-      setShowConfirm(false);
-      Toast.show({
-        position: "bottom",
-        type: "error",
-        text1: "Submission failed",
-        text2:
-          err?.data?.message ?? "Failed to submit request. Please try again.",
-      });
+      // setShowConfirm(false);
+      console.log("hit sumbmit");
+      const message = handleApiFormErrors(err, setError);
+      if (message) {
+        setShowConfirm(false);
+      } else {
+        setShowConfirm(false);
+        Toast.show({
+          position: "bottom",
+          type: "error",
+          text1: "Submission failed",
+          text2: message ?? "Please try again.",
+        });
+      }
     }
   };
 
@@ -815,7 +811,7 @@ export function CreateFormModal({
               contentContainerStyle={styles.scrollContent}
               keyboardShouldPersistTaps="handled"
             >
-              {/* ── Date of Actual Use ─────────────────────────────── */}
+              {/* ── Date of Actual Use ─── */}
               <View style={styles.fieldGroup}>
                 <FieldLabel label="Date of Actual Use" required />
                 <Controller
@@ -836,7 +832,7 @@ export function CreateFormModal({
                 )}
               </View>
 
-              {/* ── Specific Purpose ───────────────────────────────── */}
+              {/* ── Specific Purpose ─── */}
               <View style={styles.fieldGroup}>
                 <FieldLabel label="Specific Purpose" required />
                 <Controller
@@ -859,7 +855,7 @@ export function CreateFormModal({
                 )}
               </View>
 
-              {/* ── Approver Set ───────────────────────────────────── */}
+              {/* ── Approver Set ─── */}
               <View style={styles.fieldGroup}>
                 <FieldLabel label="Approver Set" required />
                 <Controller
@@ -902,7 +898,7 @@ export function CreateFormModal({
                 )}
               </View>
 
-              {/* ── Particulars ────────────────────────────────────── */}
+              {/* ── Particulars ─── */}
               <View style={styles.particularsSection}>
                 <View style={styles.particularsTitleRow}>
                   <Text style={styles.particularsTitle}>Particulars</Text>
@@ -932,7 +928,6 @@ export function CreateFormModal({
                       )}
                     </View>
 
-                    {/* Particular name */}
                     <View style={styles.fieldGroup}>
                       <FieldLabel label="Particular" required />
                       <Controller
@@ -954,7 +949,6 @@ export function CreateFormModal({
                       )}
                     </View>
 
-                    {/* Explanation */}
                     <View style={styles.fieldGroup}>
                       <FieldLabel label="Explanation" />
                       <Controller
@@ -969,9 +963,13 @@ export function CreateFormModal({
                           />
                         )}
                       />
+                      {errors.particulars?.[idx]?.explanation && (
+                        <Text style={styles.errorText}>
+                          {errors.particulars[idx]?.explanation?.message}
+                        </Text>
+                      )}
                     </View>
 
-                    {/* Amount */}
                     <View style={styles.fieldGroup}>
                       <FieldLabel label="Estimated Amount" required />
                       <Controller
@@ -999,7 +997,7 @@ export function CreateFormModal({
                 ))}
               </View>
 
-              {/* ── Total ──────────────────────────────────────────── */}
+              {/* ── Total ─── */}
               <View style={styles.totalBox}>
                 <Text style={styles.totalLabel}>Total Amount</Text>
                 <Text style={styles.totalValue}>
@@ -1014,7 +1012,7 @@ export function CreateFormModal({
               <View style={{ height: 32 }} />
             </ScrollView>
 
-            {/* ── Footer ─────────────────────────────────────────── */}
+            {/* ── Footer ─── */}
             <View style={styles.footer}>
               <TouchableOpacity
                 onPress={handleSaveDraft}
@@ -1045,7 +1043,6 @@ export function CreateFormModal({
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Confirmation Modal ─────────────────────────────────────── */}
       {showConfirm && selectedApproverOpt && (
         <ConfirmationModal
           visible={showConfirm}
@@ -1067,7 +1064,7 @@ export function CreateFormModal({
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
+// ─── Styles (unchanged) ───────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#F8FAFC" },
   dragHandle: {
@@ -1365,7 +1362,6 @@ const styles = StyleSheet.create({
   draftSubmitBtn: { backgroundColor: "#7C3AED" },
   submitBtnText: { fontSize: 13, fontWeight: "700", color: "#FFFFFF" },
   disabledBtn: { opacity: 0.6 },
-  // ── Confirmation ──
   confirmOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.5)",

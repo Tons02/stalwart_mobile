@@ -1,6 +1,8 @@
 import { apiSlice } from "@/redux/slices/apiSlice";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createContext, useContext, useEffect, useState } from "react";
+
+import { store } from "@/redux/slices/store";
 import { User } from "../types/auth";
 
 type AuthContextType = {
@@ -40,7 +42,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(null);
     setUser(null);
 
-    dispatch(apiSlice.util.resetApiState());
+    store.dispatch(apiSlice.util.resetApiState());
   };
 
   return (

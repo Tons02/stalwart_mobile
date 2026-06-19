@@ -1,92 +1,118 @@
-import { Ionicons } from "@expo/vector-icons";
-import { Text, View } from "react-native";
-import { SystemNotification } from "../../types/systemnotification";
+import { useReadNotificationMutation } from "@/redux/slices/notification";
+import { SystemNotification } from "@/types/systemnotification";
+import { getRouteFromModule } from "@/utils/notificationRoutes";
+import { useRouter } from "expo-router";
+import { ActivityIndicator, Text, TouchableOpacity, View } from "react-native";
 
 interface Props {
   item: SystemNotification;
+  onClose?: () => void;
 }
 
-const STATUS_CONFIG = {
-  success: { icon: "checkmark-circle", color: "#15803d", bg: "#f0fdf4" },
-  error: { icon: "close-circle", color: "#ef4444", bg: "#fff1f2" },
-  warning: { icon: "warning", color: "#f59e0b", bg: "#fffbeb" },
-  info: { icon: "information-circle", color: "#3b82f6", bg: "#eff6ff" },
-} as const;
+export default function NotificationItem({ item, onClose }: Props) {
+  const router = useRouter();
+  const [readNotification, { isLoading }] = useReadNotificationMutation();
 
-export default function NotificationItem({ item }: Props) {
-  const isUnread = !item.is_read;
-  const config =
-    STATUS_CONFIG[item.type as keyof typeof STATUS_CONFIG] ??
-    STATUS_CONFIG.info;
+  const handlePress = async () => {
+    try {
+      console.log("item", item.id);
+      if (!item.is_read) {
+        await readNotification({
+          notification_ids: [item.id],
+        }).unwrap();
+      }
+
+      const route = getRouteFromModule(item.module);
+      console.log("item.module", item.module);
+      if (route) {
+        onClose?.();
+        router.push({
+          pathname: route as any,
+          params: { id: String(item.params.id) },
+        });
+      }
+    } catch (error) {
+      console.error("Failed to read notification:", JSON.stringify(error));
+    }
+  };
 
   return (
-    <View
+    <TouchableOpacity
+      onPress={handlePress}
+      disabled={isLoading}
+      activeOpacity={0.7}
       style={{
         flexDirection: "row",
         alignItems: "flex-start",
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        backgroundColor: isUnread ? "#f9fafb" : "#fff",
+        paddingHorizontal: 14,
+        paddingVertical: 11,
         borderBottomWidth: 1,
         borderBottomColor: "#f3f4f6",
+        backgroundColor: item.is_read ? "#fff" : "#f0fdf4",
         gap: 10,
       }}
     >
-      {/* Status icon */}
+      {/* Icon circle */}
       <View
         style={{
-          width: 34,
-          height: 34,
-          borderRadius: 17,
-          backgroundColor: config.bg,
+          width: 32,
+          height: 32,
+          borderRadius: 16,
+          backgroundColor: item.is_read ? "#e5e7eb" : "#dcfce7",
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          marginTop: 2,
         }}
       >
-        <Ionicons name={config.icon as any} size={18} color={config.color} />
+        {isLoading ? (
+          <ActivityIndicator size={14} color="#15803d" />
+        ) : (
+          <Text style={{ fontSize: 14 }}>{item.is_read ? "🔔" : "🔔"}</Text>
+        )}
       </View>
 
-      {/* Content */}
-      <View style={{ flex: 1, gap: 2 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View
+      {/* Text */}
+      <View style={{ flex: 1, gap: 3 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <Text
             style={{
-              flexDirection: "row",
-              alignItems: "center",
+              flex: 1,
+              fontSize: 12,
+              color: "#111827",
+              fontWeight: item.is_read ? "400" : "600",
+              lineHeight: 17,
             }}
+            numberOfLines={2}
           >
-            <Text
+            {item.message}
+          </Text>
+
+          {!item.is_read && (
+            <View
               style={{
-                flex: 1,
-                fontSize: 11,
-                color: "#6b7280",
-                lineHeight: 15,
+                width: 7,
+                height: 7,
+                borderRadius: 4,
+                backgroundColor: "#15803d",
               }}
-              numberOfLines={2}
-            >
-              {item.message}
-            </Text>
-
-            {isUnread && (
-              <View
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: "#15803d",
-                  marginLeft: 8,
-                }}
-              />
-            )}
-          </View>
+            />
+          )}
         </View>
-
-        <Text style={{ fontSize: 10, color: "#9ca3af", marginTop: 2 }}>
-          {new Date(item.created_at).toLocaleString()}
+        <Text style={{ fontSize: 10, color: "#9ca3af" }}>
+          {new Date(item.created_at).toLocaleString("en-PH", {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
         </Text>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }

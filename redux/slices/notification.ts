@@ -24,6 +24,13 @@ export const apiNotification = apiSlice
         }),
         invalidatesTags: ["Notification"],
       }),
+      readAllNotification: builder.mutation({
+        query: () => ({
+          url: `/notification-read-all`,
+          method: "PATCH",
+        }),
+        invalidatesTags: ["Notification"],
+      }),
     }),
   });
 
@@ -31,4 +38,5 @@ export const {
   useGetNotificationQuery,
   useLazyGetNotificationQuery,
   useReadNotificationMutation,
+  useReadAllNotificationMutation,
 } = apiNotification;
